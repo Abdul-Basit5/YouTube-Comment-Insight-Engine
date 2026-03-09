@@ -1,57 +1,65 @@
-yt-comment-sentiment-analysis
-==============================
+# YouTube Comment Insight Engine
 
-A small chrome plugin to detect youtube comment sentiments
+An AI-powered system that analyzes the sentiment of YouTube comments to extract meaningful insights about audience reactions. This project allows users to input a YouTube video link, automatically fetch comments, and perform sentiment analysis using machine learning and natural language processing techniques. The system classifies comments into Positive, Neutral, and Negative sentiments and visualizes the results through analytical charts and word clouds.
 
-Project Organization
-------------
+📌 Features
 
-    ├── LICENSE
-    ├── Makefile           <- Makefile with commands like `make data` or `make train`
-    ├── README.md          <- The top-level README for developers using this project.
-    ├── data
-    │   ├── external       <- Data from third party sources.
-    │   ├── interim        <- Intermediate data that has been transformed.
-    │   ├── processed      <- The final, canonical data sets for modeling.
-    │   └── raw            <- The original, immutable data dump.
-    │
-    ├── docs               <- A default Sphinx project; see sphinx-doc.org for details
-    │
-    ├── models             <- Trained and serialized models, model predictions, or model summaries
-    │
-    ├── notebooks          <- Jupyter notebooks. Naming convention is a number (for ordering),
-    │                         the creator's initials, and a short `-` delimited description, e.g.
-    │                         `1.0-jqp-initial-data-exploration`.
-    │
-    ├── references         <- Data dictionaries, manuals, and all other explanatory materials.
-    │
-    ├── reports            <- Generated analysis as HTML, PDF, LaTeX, etc.
-    │   └── figures        <- Generated graphics and figures to be used in reporting
-    │
-    ├── requirements.txt   <- The requirements file for reproducing the analysis environment, e.g.
-    │                         generated with `pip freeze > requirements.txt`
-    │
-    ├── setup.py           <- makes project pip installable (pip install -e .) so src can be imported
-    ├── src                <- Source code for use in this project.
-    │   ├── __init__.py    <- Makes src a Python module
-    │   │
-    │   ├── data           <- Scripts to download or generate data
-    │   │   └── make_dataset.py
-    │   │
-    │   ├── features       <- Scripts to turn raw data into features for modeling
-    │   │   └── build_features.py
-    │   │
-    │   ├── models         <- Scripts to train models and then use trained models to make
-    │   │   │                 predictions
-    │   │   ├── predict_model.py
-    │   │   └── train_model.py
-    │   │
-    │   └── visualization  <- Scripts to create exploratory and results oriented visualizations
-    │       └── visualize.py
-    │
-    └── tox.ini            <- tox file with settings for running tox; see tox.readthedocs.io
+• Comment Extraction: Fetches comments directly from a YouTube video using its URL.
 
+• Sentiment Analysis: Uses machine learning and NLP techniques to classify comments into Positive, Neutral, or Negative sentiments.
 
---------
+• Visualization: Generates sentiment distribution charts for quick analysis.
 
-<p><small>Project based on the <a target="_blank" href="https://drivendata.github.io/cookiecutter-data-science/">cookiecutter data science project template</a>. #cookiecutterdatascience</small></p>
+• Word Cloud Generation: Highlights frequently used words in the comment section.
+
+• Experiment Tracking: Integrates MLflow Tracking to monitor model performance and manage machine learning experiments.
+
+• Containerized Deployment: Uses Docker to ensure reproducible and consistent execution across different environments.
+
+🖥️ How to Use
+
+1. Provide Video URL: Enter the YouTube video link in the system.
+
+2. Fetch Comments: The system extracts comments from the video.
+
+3. Sentiment Analysis: Comments are processed through a sentiment analysis pipeline.
+
+4. Visual Insights: View sentiment distribution charts and word cloud results.
+
+5. Analyze Audience Reaction: Understand overall viewer sentiment and trends.
+
+🔑 Key Components
+
+• Data Extraction: Collects comments from YouTube videos.
+
+• Sentiment Classification: Processes comments using a machine learning model.
+
+• MLflow Tracking: Tracks experiments, parameters, and model performance.
+
+• Visualization Module: Generates charts and word cloud for insight generation.
+
+• Docker Environment: Ensures consistent runtime and deployment.
+
+⚙ Requirements
+
+• Python 3.x
+
+• Docker
+
+• MLflow
+
+• Required Python libraries listed in requirements.txt
+
+▶ How to Run with Docker
+
+1. Pull the Docker image:
+
+docker pull basit633534/youtube-analysis
+
+2. Run the container:
+
+docker run -p 5000:5000 basit633534/youtube-analysis
+
+🚀 Project Impact
+
+This project demonstrates the development of an end-to-end machine learning application that integrates sentiment analysis, experiment tracking with MLflow, and containerized deployment using Docker to analyze real-world social media data efficiently.
