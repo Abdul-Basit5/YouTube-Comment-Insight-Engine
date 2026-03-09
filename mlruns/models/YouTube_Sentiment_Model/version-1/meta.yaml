@@ -1,0 +1,14 @@
+aliases: []
+creation_timestamp: 1772989115729
+current_stage: None
+description: null
+last_updated_timestamp: 1772989115729
+name: YouTube_Sentiment_Model
+run_id: ee8191526d0a494684c5046b1027857b
+run_link: null
+source: file:///C:/Users/Asad/Desktop/project/Youtube-Analysis/mlruns/665482717101661966/ee8191526d0a494684c5046b1027857b/artifacts/lgbm_model
+status: READY
+status_message: null
+storage_location: file:///C:/Users/Asad/Desktop/project/Youtube-Analysis/mlruns/665482717101661966/ee8191526d0a494684c5046b1027857b/artifacts/lgbm_model
+user_id: null
+version: 1

@@ -1,4 +1,4 @@
-#!C:\Users\Nitish\Desktop\yt-comment-sentiment-analysis\myenv\Scripts\python.exe
+#!C:\Users\Asad\Desktop\project\Youtube-Analysis\myenv\Scripts\python.exe
 
 import sys
 import json

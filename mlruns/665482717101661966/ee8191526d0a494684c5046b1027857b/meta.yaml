@@ -1,0 +1,15 @@
+artifact_uri: file:///C:/Users/Asad/Desktop/project/Youtube-Analysis/mlruns/665482717101661966/ee8191526d0a494684c5046b1027857b/artifacts
+end_time: 1772989126947
+entry_point_name: ''
+experiment_id: '665482717101661966'
+lifecycle_stage: active
+run_id: ee8191526d0a494684c5046b1027857b
+run_name: LightGBM_Training
+run_uuid: ee8191526d0a494684c5046b1027857b
+source_name: ''
+source_type: 4
+source_version: ''
+start_time: 1772989031926
+status: 3
+tags: []
+user_id: Asad

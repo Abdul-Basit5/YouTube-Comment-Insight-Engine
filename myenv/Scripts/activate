@@ -38,7 +38,7 @@ deactivate () {
 # unset irrelevant variables
 deactivate nondestructive
 
-VIRTUAL_ENV="C:\Users\Nitish\Desktop\yt-comment-sentiment-analysis\myenv"
+VIRTUAL_ENV="C:\Users\Asad\Desktop\project\Youtube-Analysis\myenv"
 export VIRTUAL_ENV
 
 _OLD_VIRTUAL_PATH="$PATH"

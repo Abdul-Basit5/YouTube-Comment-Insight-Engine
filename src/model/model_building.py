@@ -8,6 +8,10 @@ import yaml
 import logging
 import lightgbm as lgb
 from sklearn.feature_extraction.text import TfidfVectorizer
+from sklearn.metrics import classification_report, accuracy_score, precision_recall_fscore_support
+import mlflow
+import mlflow.sklearn
+from mlflow.models import infer_signature
 
 # logging configuration
 logger = logging.getLogger('model_building')
@@ -144,11 +148,77 @@ def main():
         # Apply TF-IDF feature engineering on training data
         X_train_tfidf, y_train = apply_tfidf(train_data, max_features, ngram_range)
 
-        # Train the LightGBM model using hyperparameters from params.yaml
-        best_model = train_lgbm(X_train_tfidf, y_train, learning_rate, max_depth, n_estimators)
+        # Set MLFlow Experiment to ensure it's logged formally
+        mlflow.set_experiment("YouTube_Sentiment_Training")
 
-        # Save the trained model in the root directory
-        save_model(best_model, os.path.join(root_dir, 'lgbm_model.pkl'))
+        # Start MLFlow Run
+        with mlflow.start_run(run_name="LightGBM_Training") as run:
+            
+            # 1. Log Basic Info
+            mlflow.set_tag("developer", "Local_Pipeline")
+            mlflow.set_tag("Algorithm", "LightGBM")
+            
+            # 2. Log Parameters
+            mlflow.log_params({
+                "learning_rate": learning_rate,
+                "max_depth": max_depth,
+                "n_estimators": n_estimators,
+                "max_features": max_features,
+            })
+
+            # Train the LightGBM model utilizing hyperparameters from params.yaml
+            best_model = train_lgbm(X_train_tfidf, y_train, learning_rate, max_depth, n_estimators)
+
+            # Load the testing data to evaluate for MLFlow Tracking
+            try:
+                test_data = load_data(os.path.join(root_dir, 'data/interim/test_processed.csv'))
+                
+                # Fetch previously persisted vectorizer from Apply TFIDF
+                with open(os.path.join(root_dir, 'tfidf_vectorizer.pkl'), 'rb') as f:
+                    vectorizer = pickle.load(f)
+
+                X_test_tfidf = vectorizer.transform(test_data['clean_comment'].values)
+                y_test = test_data['category'].values
+
+                # Predict against test
+                y_pred = best_model.predict(X_test_tfidf)
+
+                # 3. Calculate and Log Metrics
+                acc = accuracy_score(y_test, y_pred)
+                precision, recall, f1, _ = precision_recall_fscore_support(y_test, y_pred, average='weighted')
+
+                mlflow.log_metric("accuracy", acc)
+                mlflow.log_metric("precision", precision)
+                mlflow.log_metric("recall", recall)
+                mlflow.log_metric("f1_score", f1)
+                
+                logger.debug(f'Model evaluated on test set -> Acc: {acc:.4f}, Prec: {precision:.4f}')
+
+            except Exception as eval_err:
+                logger.warning(f"Failed to evaluate on test set for MLFlow metrics: {eval_err}")
+
+            # Save the trained model physically as required
+            save_model(best_model, os.path.join(root_dir, 'lgbm_model.pkl'))
+
+            # 4. Log and Register Model with MLFlow
+            try:
+                # Infer signature for input/output schemas
+                input_example = pd.DataFrame(X_train_tfidf.toarray()[:5], columns=vectorizer.get_feature_names_out())
+                signature = infer_signature(input_example, best_model.predict(X_train_tfidf[:5]))
+                
+                mlflow.sklearn.log_model(
+                    sk_model=best_model,
+                    artifact_path="lgbm_model",
+                    registered_model_name="YouTube_Sentiment_Model",
+                    signature=signature,
+                    input_example=input_example
+                )
+                
+                # Log the vectorizer as an MLFlow artifact
+                mlflow.log_artifact(os.path.join(root_dir, 'tfidf_vectorizer.pkl'), artifact_path="preprocessing")
+                logger.debug('Successfully logged model and artifacts to MLFlow.')
+            except Exception as mlf_err:
+                logger.warning(f"Failed to log Model schema and signature to MLFlow: {mlf_err}")
 
     except Exception as e:
         logger.error('Failed to complete the feature engineering and model building process: %s', e)

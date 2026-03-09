@@ -3,7 +3,7 @@
 import matplotlib
 matplotlib.use('Agg')  # Use non-interactive backend before importing pyplot
 
-from flask import Flask, request, jsonify, send_file
+from flask import Flask, request, jsonify, send_file, render_template
 from flask_cors import CORS
 import io
 import matplotlib.pyplot as plt
@@ -13,10 +13,15 @@ import numpy as np
 import joblib
 import re
 import pandas as pd
+import pickle
+import os
+import datetime
 from nltk.corpus import stopwords
 from nltk.stem import WordNetLemmatizer
 from mlflow.tracking import MlflowClient
 import matplotlib.dates as mdates
+from youtube_comment_downloader import YoutubeCommentDownloader
+import itertools
 
 app = Flask(__name__)
 CORS(app)  # Enable CORS for all routes
@@ -51,21 +56,37 @@ def preprocess_comment(comment):
         return comment
 
 # Load the model and vectorizer from the model registry and local storage
-def load_model_and_vectorizer(model_name, model_version, vectorizer_path):
-    # Set MLflow tracking URI to your server
-    mlflow.set_tracking_uri("http://ec2-54-196-109-131.compute-1.amazonaws.com:5000/")  # Replace with your MLflow tracking URI
-    client = MlflowClient()
-    model_uri = f"models:/{model_name}/{model_version}"
-    model = mlflow.pyfunc.load_model(model_uri)
-    vectorizer = joblib.load(vectorizer_path)  # Load the vectorizer
-    return model, vectorizer
+def load_model_and_vectorizer(model_path, vectorizer_path):
+    # Try local loading fallback
+    try:
+        with open(model_path, 'rb') as f:
+            model = pickle.load(f)
+        with open(vectorizer_path, 'rb') as f:
+            vectorizer = pickle.load(f)
+        return model, vectorizer
+    except Exception as e:
+        print(f"Error loading local model and vectorizer: {e}")
+        # Trying MLFlow
+        try:
+            mlflow.set_tracking_uri("http://ec2-54-196-109-131.compute-1.amazonaws.com:5000/")
+            client = MlflowClient()
+            model_uri = f"models:/my_model/1"
+            model = mlflow.pyfunc.load_model(model_uri)
+            vectorizer = joblib.load(vectorizer_path)
+            return model, vectorizer
+        except Exception as e2:
+            print(f"MLflow error: {e2}")
+            return None, None
+
+model_path = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "lgbm_model.pkl")
+vectorizer_path = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "tfidf_vectorizer.pkl")
 
 # Initialize the model and vectorizer
-model, vectorizer = load_model_and_vectorizer("my_model", "1", "./tfidf_vectorizer.pkl")  # Update paths and versions as needed
+model, vectorizer = load_model_and_vectorizer(model_path, vectorizer_path)
 
 @app.route('/')
 def home():
-    return "Welcome to our flask api"
+    return render_template('index.html')
 
 @app.route('/predict_with_timestamps', methods=['POST'])
 def predict_with_timestamps():
@@ -143,25 +164,36 @@ def generate_chart():
         if sum(sizes) == 0:
             raise ValueError("Sentiment counts sum to zero")
         
-        colors = ['#36A2EB', '#C9CBCF', '#FF6384']  # Blue, Gray, Red
+        colors = ['#4CAF50', '#9E9E9E', '#FF5252']  # Green, Gray, Red
 
-        # Generate the pie chart
-        plt.figure(figsize=(6, 6))
-        plt.pie(
+        # Generate the pie chart with higher resolution
+        fig, ax = plt.subplots(figsize=(7, 7), dpi=300)
+        # Ensure transparency
+        fig.patch.set_alpha(0.0)
+        ax.patch.set_alpha(0.0)
+
+        wedges, texts, autotexts = ax.pie(
             sizes,
             labels=labels,
             colors=colors,
             autopct='%1.1f%%',
             startangle=140,
-            textprops={'color': 'w'}
+            textprops={'color': '#2c3e50', 'fontsize': 15, 'fontweight': 'bold'},
+            wedgeprops={'linewidth': 2.5, 'edgecolor': 'white'},
+            pctdistance=0.8
         )
-        plt.axis('equal')  # Equal aspect ratio ensures that pie is drawn as a circle.
+        
+        # Make the pie chart look like a modern donut chart for better aesthetic
+        centre_circle = plt.Circle((0,0),0.55,fc='white')
+        fig.gca().add_artist(centre_circle)
+        
+        ax.axis('equal')  # Equal aspect ratio ensures that pie is drawn as a circle.
 
-        # Save the chart to a BytesIO object
+        # Save the chart to a BytesIO object in high-res
         img_io = io.BytesIO()
-        plt.savefig(img_io, format='PNG', transparent=True)
+        fig.savefig(img_io, format='PNG', transparent=True, bbox_inches='tight', pad_inches=0.1)
         img_io.seek(0)
-        plt.close()
+        plt.close(fig)
 
         # Return the image as a response
         return send_file(img_io, mimetype='image/png')
@@ -184,13 +216,17 @@ def generate_wordcloud():
         # Combine all comments into a single string
         text = ' '.join(preprocessed_comments)
 
-        # Generate the word cloud
+        # Generate the word cloud with higher resolution
         wordcloud = WordCloud(
-            width=800,
-            height=400,
-            background_color='black',
-            colormap='Blues',
+            width=1200,
+            height=600,
+            background_color='rgba(255, 255, 255, 0)', mode='RGBA',
+            colormap='GnBu', # Cleaner, more professional analytical colormap
             stopwords=set(stopwords.words('english')),
+            max_words=100,
+            contour_width=0,
+            min_font_size=12,
+            font_step=2,
             collocations=False
         ).generate(text)
 
@@ -227,66 +263,213 @@ def generate_trend_graph():
         # Map sentiment values to labels
         sentiment_labels = {-1: 'Negative', 0: 'Neutral', 1: 'Positive'}
 
-        # Resample the data over monthly intervals and count sentiments
-        monthly_counts = df.resample('M')['sentiment'].value_counts().unstack(fill_value=0)
+        # Calculate the time range of comments
+        time_range = df.index.max() - df.index.min()
+        
+        # If the time range is 0 (meaning all comments were assigned the same timestamp because 
+        # timeParsed was missing from the scraper), we must pivot to a Distribution Bar Chart
+        if time_range.total_seconds() == 0:
+            # Calculate overall percentages
+            total_comments = len(df)
+            sentiment_counts = df['sentiment'].value_counts()
+            percentages = (sentiment_counts / total_comments) * 100
+            
+            # Ensure all sentiments exist
+            for s in [-1, 0, 1]:
+                if s not in percentages:
+                    percentages[s] = 0.0
 
-        # Calculate total counts per month
-        monthly_totals = monthly_counts.sum(axis=1)
+            # Prepare High-Res Distribution Bar Chart
+            fig, ax = plt.subplots(figsize=(10, 6), dpi=300)
+            fig.patch.set_alpha(0.0)
+            ax.patch.set_alpha(0.0)
 
-        # Calculate percentages
-        monthly_percentages = (monthly_counts.T / monthly_totals).T * 100
+            colors = ['#FF5252', '#9E9E9E', '#4CAF50']  # Red, Gray, Green
+            labels = ['Negative', 'Neutral', 'Positive']
+            values = [percentages[-1], percentages[0], percentages[1]]
 
-        # Ensure all sentiment columns are present
-        for sentiment_value in [-1, 0, 1]:
-            if sentiment_value not in monthly_percentages.columns:
-                monthly_percentages[sentiment_value] = 0
+            # Slightly thicker, rounded-feeling horizontal bars
+            bars = ax.barh(labels, values, color=colors, height=0.5, edgecolor='none')
 
-        # Sort columns by sentiment value
-        monthly_percentages = monthly_percentages[[-1, 0, 1]]
+            # Add crisp data labels
+            for bar in bars:
+                width = bar.get_width()
+                ax.text(width + 2, bar.get_y() + bar.get_height()/2, f'{width:.1f}%', 
+                        ha='left', va='center', color='#2c3e50', fontweight='bold', fontsize=13)
 
-        # Plotting
-        plt.figure(figsize=(12, 6))
+            ax.set_title('Overall Sentiment Distribution', color='#2c3e50', fontsize=20, fontweight='900', pad=25)
+            ax.set_xlabel('Percentage of Comments (%)', color='#7f8c8d', fontsize=14, fontweight='bold', labelpad=15)
+            ax.set_xlim(0, max(values) + 20) # Add comfortable padding for labels
+            
+            # Clean up grid and axes for modern look
+            ax.grid(True, axis='x', color='#e0e6ed', linestyle='-', alpha=0.5, linewidth=1.5)
+            ax.spines['top'].set_visible(False)
+            ax.spines['right'].set_visible(False)
+            ax.spines['bottom'].set_color('#bdc3c7')
+            ax.spines['bottom'].set_linewidth(1.5)
+            ax.spines['left'].set_visible(False) # Hide the left Y-axis spine for cleaner bars
+            ax.tick_params(axis='y', colors='#34495e', labelsize=14, fontweight='bold', length=0) # Remove y-axis ticks
+            ax.tick_params(axis='x', colors='#7f8c8d', labelsize=12, pad=10)
 
-        colors = {
-            -1: 'red',     # Negative sentiment
-            0: 'gray',     # Neutral sentiment
-            1: 'green'     # Positive sentiment
-        }
+            fig.tight_layout()
 
-        for sentiment_value in [-1, 0, 1]:
-            plt.plot(
-                monthly_percentages.index,
-                monthly_percentages[sentiment_value],
-                marker='o',
-                linestyle='-',
-                label=sentiment_labels[sentiment_value],
-                color=colors[sentiment_value]
-            )
+        else:
+            # Decide on the resampling frequency based on the time range
+            if time_range.total_seconds() <= 3600:
+                freq = '5min'  # 5 minute intervals for up to an hour
+                date_format = '%H:%M'
+            elif time_range.days <= 1:
+                freq = 'h'      # Hourly intervals for up to a day
+                date_format = '%H:%M'
+            elif time_range.days <= 7:
+                freq = '6h'     # 6-hour intervals for up to a week
+                date_format = '%b %d %H:%M'
+            elif time_range.days <= 30:
+                freq = 'D'      # Daily intervals for up to a month
+                date_format = '%b %d'
+            else:
+                freq = 'W'      # Weekly intervals for more than a month
+                date_format = '%Y-%m-%d'
 
-        plt.title('Monthly Sentiment Percentage Over Time')
-        plt.xlabel('Month')
-        plt.ylabel('Percentage of Comments (%)')
-        plt.grid(True)
-        plt.xticks(rotation=45)
+            # Resample the data
+            resampled_counts = df.resample(freq)['sentiment'].value_counts().unstack(fill_value=0)
 
-        # Format the x-axis dates
-        plt.gca().xaxis.set_major_formatter(mdates.DateFormatter('%Y-%m'))
-        plt.gca().xaxis.set_major_locator(mdates.AutoDateLocator(maxticks=12))
+            # Calculate total counts per interval
+            interval_totals = resampled_counts.sum(axis=1)
 
-        plt.legend()
-        plt.tight_layout()
+            # Calculate percentages
+            resampled_percentages = (resampled_counts.T / interval_totals).T * 100
+            resampled_percentages = resampled_percentages.fillna(0)
 
-        # Save the trend graph to a BytesIO object
+            # Ensure all sentiment columns are present
+            for sentiment_value in [-1, 0, 1]:
+                if sentiment_value not in resampled_percentages.columns:
+                    resampled_percentages[sentiment_value] = 0
+
+            # Sort columns by sentiment value
+            resampled_percentages = resampled_percentages[[-1, 0, 1]]
+
+            # Plotting High Res Timeline Trend Graph
+            fig, ax = plt.subplots(figsize=(12, 6), dpi=300)
+            # Ensure setting background to transparent for integration in UI
+            fig.patch.set_alpha(0.0)
+            ax.patch.set_alpha(0.0)
+
+            colors = {
+                -1: '#FF5252',     # Negative sentiment (Red)
+                0: '#9E9E9E',     # Neutral sentiment (Gray)
+                1: '#4CAF50'      # Positive sentiment (Green)
+            }
+
+            for sentiment_value in [-1, 0, 1]:
+                ax.plot(
+                    resampled_percentages.index,
+                    resampled_percentages[sentiment_value],
+                    marker='o',
+                    linestyle='-',
+                    linewidth=3, # Thicker lines
+                    markersize=8, # Larger plot points
+                    # markerfacecolor='white', # Add hollow circle look for aesthetic
+                    # markeredgewidth=2,
+                    label=sentiment_labels[sentiment_value],
+                    color=colors[sentiment_value]
+                )
+
+            ax.set_title('Sentiment Trend Analysis', color='#2c3e50', fontsize=20, fontweight='900', pad=25)
+            ax.set_xlabel('Time', color='#7f8c8d', fontsize=14, fontweight='bold', labelpad=15)
+            ax.set_ylabel('Percentage of Comments (%)', color='#7f8c8d', fontsize=14, fontweight='bold', labelpad=15)
+            
+            # Clean up grid and axes
+            ax.grid(True, color='#e0e6ed', linestyle='-', alpha=0.6, linewidth=1.5)
+            ax.spines['top'].set_visible(False)
+            ax.spines['right'].set_visible(False)
+            ax.spines['bottom'].set_color('#bdc3c7')
+            ax.spines['bottom'].set_linewidth(1.5)
+            ax.spines['left'].set_color('#bdc3c7')
+            ax.spines['left'].set_linewidth(1.5)
+            ax.tick_params(axis='x', colors='#34495e', rotation=45, labelsize=12)
+            ax.tick_params(axis='y', colors='#34495e', labelsize=12)
+
+            # Format the x-axis dates
+            ax.xaxis.set_major_formatter(mdates.DateFormatter(date_format))
+            ax.xaxis.set_major_locator(mdates.AutoDateLocator())
+
+            # Add a sleek legend outside the plot area
+            legend = ax.legend(facecolor='#ffffff', edgecolor='#e0e6ed', labelcolor='#2c3e50', 
+                               framealpha=0.95, loc='upper center', bbox_to_anchor=(0.5, -0.2), 
+                               ncol=3, fontsize=12, shadow=True)
+
+            # Adjust layout to fit the legend at the bottom
+            fig.tight_layout()
+            plt.subplots_adjust(bottom=0.25)
+
+        # Save the graph to a BytesIO object in high-res
         img_io = io.BytesIO()
-        plt.savefig(img_io, format='PNG')
+        fig.savefig(img_io, format='PNG', transparent=True, bbox_inches='tight', pad_inches=0.1)
         img_io.seek(0)
-        plt.close()
+        plt.close(fig)
 
         # Return the image as a response
         return send_file(img_io, mimetype='image/png')
     except Exception as e:
         app.logger.error(f"Error in /generate_trend_graph: {e}")
         return jsonify({"error": f"Trend graph generation failed: {str(e)}"}), 500
+
+@app.route('/analyze_url', methods=['POST'])
+def analyze_url():
+    data = request.json
+    url = data.get('url')
+    
+    if not url:
+        return jsonify({"error": "No URL provided"}), 400
+
+    try:
+        downloader = YoutubeCommentDownloader()
+        # Fetch up to 100 comments to avoid long waiting times
+        comments_generator = downloader.get_comments_from_url(url, sort_by=0)
+        comments_data = list(itertools.islice(comments_generator, 100))
+        
+        if not comments_data:
+            return jsonify({"error": "No comments found on this video"}), 404
+
+        comments = [item['text'] for item in comments_data]
+        
+        timestamps = []
+        for item in comments_data:
+            if 'timeParsed' in item and item['timeParsed']:
+                try:
+                    dt = datetime.datetime.fromtimestamp(item['timeParsed']).isoformat()
+                except:
+                    dt = datetime.datetime.now().isoformat()
+            else:
+                dt = datetime.datetime.now().isoformat()
+            timestamps.append(dt)
+
+        # Preprocess each comment before vectorizing
+        preprocessed_comments = [preprocess_comment(comment) for comment in comments]
+        
+        # Transform comments using the vectorizer
+        transformed_comments = vectorizer.transform(preprocessed_comments)
+        
+        # Make predictions
+        predictions = model.predict(transformed_comments).tolist()
+        predictions = [str(pred) for pred in predictions]
+        
+        # Aggregate sentiment counts
+        sentiment_counts = {"1": 0, "0": 0, "-1": 0}
+        for p in predictions:
+            if p in sentiment_counts:
+                sentiment_counts[p] += 1
+                
+        # Return response with aggregated stats and individual comments
+        response = {
+            "sentiment_counts": sentiment_counts,
+            "comments": [{"comment": c, "sentiment": s, "timestamp": str(t)} for c, s, t in zip(comments, predictions, timestamps)]
+        }
+        return jsonify(response)
+    except Exception as e:
+        app.logger.error(f"Error in /analyze_url: {e}")
+        return jsonify({"error": f"Failed to analyze URL: {str(e)}"}), 500
 
 if __name__ == '__main__':
     app.run(host='0.0.0.0', port=5000, debug=True)
